@@ -14,7 +14,7 @@ def test_default_paths_stay_inside_the_project(monkeypatch: pytest.MonkeyPatch) 
 
     settings = load_settings()
 
-    assert settings.app_name == "Ducky"
+    assert settings.app_name == "Danny"
     assert settings.log_level == "INFO"
     assert settings.data_dir == project_root() / "data"
     assert settings.log_dir == project_root() / "data" / "logs"

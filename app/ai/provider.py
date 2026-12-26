@@ -11,6 +11,16 @@ class AIProvider(ABC):
         """Generate a response from a user prompt."""
         raise NotImplementedError
 
+    async def generate_chat_response(
+        self, messages: list[dict[str, str]]
+    ) -> str:
+        """Backward-compatible chat interface for providers."""
+        prompt = "\n\n".join(
+            f"{item['role'].capitalize()}: {item['content']}"
+            for item in messages
+        )
+        return await self.generate_response(prompt)
+
     @abstractmethod
     async def is_available(self) -> bool:
         """Check whether the AI provider is reachable."""

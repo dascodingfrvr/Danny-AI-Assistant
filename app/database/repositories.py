@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.exceptions import (
+    MemoryNotFoundError,
     ConversationNotFoundError,
     InvalidDataError,
     ProfileNotFoundError,
@@ -23,6 +24,7 @@ from app.database.models import (
     ChatConversation,
     ChatMessage,
     UserProfile,
+    AssistantMemory,
 )
 
 
@@ -227,4 +229,125 @@ class ConversationRepository:
         conversation = self.get(conversation_id)
 
         self._session.delete(conversation)
+        self._session.flush()
+
+
+class _MemoryData(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    category: Literal["preference", "fact", "goal", "correction", "experience"]
+    content: str = Field(min_length=1)
+    source: Literal["user_stated", "user_corrected", "observed_outcome", "assistant_inferred"]
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+
+    @field_validator("content")
+    @classmethod
+    def reject_blank_memory(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Memory cannot be blank.")
+        return value
+
+
+def validate_memory(category: str, content: str, source: str,
+                    confidence: float = 1.0) -> _MemoryData:
+    try:
+        return _MemoryData(
+            category=category, content=content,
+            source=source, confidence=confidence,
+        )
+    except ValidationError as exc:
+        raise InvalidDataError("Invalid memory category, content, source, or confidence.") from exc
+
+
+class MemoryRepository:
+    """Manage Danny's persistent memories."""
+
+    def __init__(self, session: Session,
+                 clock: Callable[[], datetime] | None = None) -> None:
+        self._session = session
+        self._clock = clock or (lambda: datetime.now(UTC))
+
+    def get(self, memory_id: int) -> AssistantMemory:
+        memory = self._session.get(AssistantMemory, memory_id)
+        if memory is None:
+            raise MemoryNotFoundError(f"Memory {memory_id} was not found.")
+        return memory
+
+    def create(self, category: str, content: str, source: str,
+               confidence: float = 1.0) -> AssistantMemory:
+        data = validate_memory(category, content, source, confidence)
+        existing = self._session.scalar(
+            select(AssistantMemory).where(
+                AssistantMemory.category == data.category,
+                AssistantMemory.content.ilike(data.content),
+                AssistantMemory.is_active.is_(True),
+            )
+        )
+        if existing is not None:
+            existing.source = data.source
+            existing.confidence = data.confidence
+            existing.updated_at = self._clock()
+            self._session.flush()
+            return existing
+
+        now = self._clock()
+        memory = AssistantMemory(
+            category=data.category, content=data.content,
+            source=data.source, confidence=data.confidence,
+            is_active=True, created_at=now, updated_at=now,
+        )
+        self._session.add(memory)
+        self._session.flush()
+        return memory
+
+    def list_all(self, include_inactive: bool = False) -> list[AssistantMemory]:
+        statement = select(AssistantMemory)
+        if not include_inactive:
+            statement = statement.where(AssistantMemory.is_active.is_(True))
+        statement = statement.order_by(
+            AssistantMemory.updated_at.desc(), AssistantMemory.id.desc()
+        )
+        return list(self._session.scalars(statement).all())
+
+    def search(self, query: str) -> list[AssistantMemory]:
+        term = query.strip()
+        if not term:
+            raise InvalidDataError("Memory search cannot be blank.")
+        statement = (
+            select(AssistantMemory)
+            .where(
+                AssistantMemory.is_active.is_(True),
+                AssistantMemory.content.ilike(f"%{term}%"),
+            )
+            .order_by(AssistantMemory.updated_at.desc())
+        )
+        return list(self._session.scalars(statement).all())
+
+    def update(self, memory_id: int, *, category: str | None = None,
+               content: str | None = None, source: str | None = None,
+               confidence: float | None = None) -> AssistantMemory:
+        memory = self.get(memory_id)
+        data = validate_memory(
+            category if category is not None else memory.category,
+            content if content is not None else memory.content,
+            source if source is not None else memory.source,
+            confidence if confidence is not None else memory.confidence,
+        )
+        memory.category = data.category
+        memory.content = data.content
+        memory.source = data.source
+        memory.confidence = data.confidence
+        memory.updated_at = self._clock()
+        self._session.flush()
+        return memory
+
+    def deactivate(self, memory_id: int) -> AssistantMemory:
+        memory = self.get(memory_id)
+        memory.is_active = False
+        memory.updated_at = self._clock()
+        self._session.flush()
+        return memory
+
+    def delete(self, memory_id: int) -> None:
+        memory = self.get(memory_id)
+        self._session.delete(memory)
         self._session.flush()

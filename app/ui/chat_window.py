@@ -1,4 +1,4 @@
-"""Standalone chat window for Ducky."""
+"""Standalone chat window for Danny."""
 
 from html import escape
 
@@ -42,12 +42,12 @@ class AIWorker(QObject):
 
 
 class ChatWindow(PySide6.QtWidgets.QMainWindow):
-    """Ducky's standalone conversational interface."""
+    """Danny's standalone conversational interface."""
 
     def __init__(self, chat_service: ChatService) -> None:
         super().__init__()
 
-        self.setWindowTitle("Ducky | Your little assistant")
+        self.setWindowTitle("Danny | Your personal assistant")
         self.resize(480, 650)
         self.setMinimumSize(380, 480)
 
@@ -59,13 +59,13 @@ class ChatWindow(PySide6.QtWidgets.QMainWindow):
         self._build_ui()
         if self.chat_state.messages:
             for message in self.chat_state.messages:
-                sender = "You" if message.role == "user" else "Ducky"
+                sender = "You" if message.role == "user" else "Danny"
                 background = "#F4E5D8" if message.role == "user" else "#FFF0D8"
                 self._add_message(sender, message.content, background)
         else:
             self._add_message(
-                "Ducky",
-                "Hiii! I'm Ducky. What shall we do today?",
+                "Danny",
+                "Hello! I'm Danny. How can I help?",
                 "#FFF0D8",
             )
 
@@ -79,13 +79,17 @@ class ChatWindow(PySide6.QtWidgets.QMainWindow):
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(12)
 
-        header = PySide6.QtWidgets.QLabel("🦆 Ducky")
+        header = PySide6.QtWidgets.QLabel("🦆 Danny")
         header.setStyleSheet("font-size: 25px; font-weight: bold; color: #80543C;")
         layout.addWidget(header)
 
-        subtitle = PySide6.QtWidgets.QLabel("Your little offline AI companion")
+        subtitle = PySide6.QtWidgets.QLabel("Your offline AI companion")
         subtitle.setStyleSheet("color: #A58A77; font-size: 12px;")
         layout.addWidget(subtitle)
+
+        self.memories_button = PySide6.QtWidgets.QPushButton("Memories")
+        self.memories_button.clicked.connect(self.open_memories)
+        layout.addWidget(self.memories_button)
 
         self.scroll = PySide6.QtWidgets.QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -103,7 +107,7 @@ class ChatWindow(PySide6.QtWidgets.QMainWindow):
         input_layout.setSpacing(8)
 
         self.input = PySide6.QtWidgets.QLineEdit()
-        self.input.setPlaceholderText("Talk to Ducky...")
+        self.input.setPlaceholderText("Talk to Danny...")
         self.input.setMinimumHeight(44)
         self.input.setStyleSheet(
             "QLineEdit {"
@@ -156,6 +160,11 @@ class ChatWindow(PySide6.QtWidgets.QMainWindow):
         self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum())
 
     @Slot()
+    def open_memories(self) -> None:
+        dialog = MemoryDialog(self.chat_service, self)
+        dialog.exec()
+
+    @Slot()
     def send_message(self) -> None:
         message = self.input.text().strip()
 
@@ -189,12 +198,12 @@ class ChatWindow(PySide6.QtWidgets.QMainWindow):
 
     @Slot(str)
     def _on_response(self, response: str) -> None:
-        self._add_message("Ducky", response, "#FFF0D8")
+        self._add_message("Danny", response, "#FFF0D8")
 
     @Slot(str)
     def _on_error(self, error: str) -> None:
         self._add_message(
-            "Ducky",
+            "Danny",
             f"I couldn't connect to my AI brain. {error}",
             "#F8DFD8",
         )
@@ -214,3 +223,56 @@ class ChatWindow(PySide6.QtWidgets.QMainWindow):
         self.send_button.setText("Send")
         self.input.setEnabled(True)
         self.input.setFocus()
+
+
+class MemoryDialog(PySide6.QtWidgets.QDialog):
+    """View and delete Danny's saved memories."""
+
+    def __init__(self, chat_service: ChatService, parent=None) -> None:
+        super().__init__(parent)
+        self.chat_service = chat_service
+        self.setWindowTitle("Danny's memories")
+        self.resize(430, 480)
+
+        layout = PySide6.QtWidgets.QVBoxLayout(self)
+        self.memory_list = PySide6.QtWidgets.QListWidget()
+        self.memory_list.setWordWrap(True)
+        layout.addWidget(self.memory_list)
+
+        buttons = PySide6.QtWidgets.QHBoxLayout()
+        refresh = PySide6.QtWidgets.QPushButton("Refresh")
+        delete = PySide6.QtWidgets.QPushButton("Delete selected")
+        buttons.addWidget(refresh)
+        buttons.addWidget(delete)
+        layout.addLayout(buttons)
+
+        refresh.clicked.connect(self.refresh_memories)
+        delete.clicked.connect(self.delete_selected)
+        self.refresh_memories()
+
+    def refresh_memories(self) -> None:
+        self.memory_list.clear()
+        for memory in self.chat_service.get_memories():
+            item = PySide6.QtWidgets.QListWidgetItem(
+                f"[{memory['category']}] {memory['content']}\n"
+                f"Source: {memory['source']}"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, memory["id"])
+            self.memory_list.addItem(item)
+
+        if self.memory_list.count() == 0:
+            self.memory_list.addItem("Danny hasn't saved any memories yet.")
+
+    def delete_selected(self) -> None:
+        item = self.memory_list.currentItem()
+        if item is None:
+            return
+        memory_id = item.data(Qt.ItemDataRole.UserRole)
+        if memory_id is None:
+            return
+        answer = PySide6.QtWidgets.QMessageBox.question(
+            self, "Delete memory", "Permanently delete this memory?"
+        )
+        if answer == PySide6.QtWidgets.QMessageBox.StandardButton.Yes:
+            self.chat_service.delete_memory(memory_id)
+            self.refresh_memories()

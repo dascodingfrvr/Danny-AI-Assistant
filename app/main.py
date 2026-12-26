@@ -1,4 +1,4 @@
-"""Ducky desktop application entry point."""
+"""Danny desktop application entry point."""
 
 import sys
 
@@ -9,7 +9,7 @@ from app.ui.widgets.floating_duck import FloatingDuck
 
 def main() -> int:
     application = QApplication(sys.argv)
-    application.setApplicationName("Ducky")
+    application.setApplicationName("Danny")
     application.setQuitOnLastWindowClosed(False)
     duck = FloatingDuck()
     duck.show()

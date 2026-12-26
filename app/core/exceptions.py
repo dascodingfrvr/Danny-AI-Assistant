@@ -23,3 +23,7 @@ class ConversationNotFoundError(DuckyError):
 
 class MessageNotFoundError(DuckyError):
     """The requested message does not exist."""
+
+
+class MemoryNotFoundError(DuckyError):
+    """The requested assistant memory does not exist."""

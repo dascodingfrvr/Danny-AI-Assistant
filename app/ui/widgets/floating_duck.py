@@ -1,4 +1,4 @@
-"""Ducky's window and behaviour: decides what she does, and where."""
+"""Danny's window and behaviour: decides what she does, and where."""
 
 import ctypes
 import math
@@ -6,12 +6,17 @@ import random
 import sys
 from datetime import datetime
 
-from PySide6.QtCore import QElapsedTimer, QPoint, QPointF, QSettings, Qt, QTimer
+import keyboard
+
+from PySide6.QtCore import (
+    QElapsedTimer, QPoint, QPointF, QSettings, Qt, QTimer, Signal
+)
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMenu, QWidget
 
 from app.ai.chat_service import ChatService
 from app.ai.ollama_provider import OllamaProvider
+from app.ai.voice_controller import VoiceController
 from app.core.config import load_settings
 from app.database.database import open_database
 from app.ui.chat_window import ChatWindow
@@ -43,12 +48,13 @@ def system_status() -> tuple[str, float]:
 
 
 class FloatingDuck(DuckArt, QWidget):
-    SCALE = 0.2
+    SCALE = 0.18
+    _voice_toggle_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Ducky")
-        self.setFixedSize(int(600 * self.SCALE), int(640 * self.SCALE))
+        self.setWindowTitle("Danny")
+        self.setFixedSize(int(1312 * self.SCALE), int(1199 * self.SCALE))
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -65,8 +71,20 @@ class FloatingDuck(DuckArt, QWidget):
             provider=OllamaProvider(),
         )
 
+        self._voice_controller: VoiceController | None = None
+        self._voice_hotkey = None
+        self._voice_toggle_requested.connect(self.toggle_voice_mode)
+        try:
+            self._voice_hotkey = keyboard.add_hotkey(
+                "ctrl+7", self._voice_toggle_requested.emit
+            )
+            print("Danny voice hotkey registered: Ctrl+7")
+        except Exception as exc:
+            print(f"Could not register voice hotkey: {exc}")
+
+        QApplication.instance().aboutToQuit.connect(self._shutdown_voice)
         QApplication.instance().aboutToQuit.connect(self.db_engine.dispose)
-        self.settings = QSettings("Ducky", "DuckyAssistant")
+        self.settings = QSettings("Danny", "DannyAssistant")
         self.watching = self.settings.value("watching", False, bool)  # off until you allow it
         self.corner = self.settings.value("corner", "", str)
         self.locked = self.corner in CORNERS
@@ -293,8 +311,68 @@ class FloatingDuck(DuckArt, QWidget):
             except ValueError:
                 self.say("Please write it like 18:30 Study DSA")
 
+    def toggle_voice_mode(self) -> None:
+        """Toggle continuous voice conversation on or off."""
+        if self._voice_controller is not None:
+            controller = self._voice_controller
+            self._voice_controller = None
+            controller.stop()
+            self.set_state(State.IDLE, 2)
+            self.say("Voice mode off.")
+            return
+
+        try:
+            if self.chat_window is not None:
+                conversation_id = self.chat_window.chat_state.conversation_id
+            else:
+                conversation_id = self.chat_service.load_or_create().conversation_id
+
+            controller = VoiceController(
+                chat_service=self.chat_service,
+                conversation_id=conversation_id,
+            )
+            controller.status_changed.connect(self._on_voice_status)
+            controller.response_received.connect(self.speak)
+            controller.lipsync_started.connect(self.start_lipsync)
+            controller.lipsync_finished.connect(self.stop_lipsync)
+            controller.error_occurred.connect(self._on_voice_error)
+            self._voice_controller = controller
+            controller.start()
+        except Exception as exc:
+            self._voice_controller = None
+            self._on_voice_error(str(exc))
+
+    def _on_voice_status(self, status: str) -> None:
+        """Reflect voice activity in Danny's animation state."""
+        if status == "Listening...":
+            self.listen()
+        elif status == "Thinking...":
+            self.think()
+        elif status == "Speaking...":
+            self.set_state(State.SPEAKING, 3600)
+        elif status == "Voice mode stopped.":
+            self.set_state(State.IDLE, 2)
+
+    def _on_voice_error(self, error: str) -> None:
+        """Show voice errors without interrupting the application."""
+        self.set_state(State.UPSET, 6)
+        self.say(f"Voice error: {error}", 8)
+
+    def _shutdown_voice(self) -> None:
+        """Release voice resources and unregister the global hotkey."""
+        if self._voice_controller is not None:
+            self._voice_controller.stop()
+            self._voice_controller = None
+
+        if self._voice_hotkey is not None:
+            try:
+                keyboard.remove_hotkey(self._voice_hotkey)
+            except Exception as exc:
+                print(f"Could not remove voice hotkey: {exc}")
+            self._voice_hotkey = None
+
     def open_chat(self) -> None:
-        """Open or bring Ducky's chat window to the foreground."""
+        """Open or bring Danny's chat window to the foreground."""
         if self.chat_window is None:
             self.chat_window = ChatWindow(self.chat_service)
 
@@ -305,22 +383,22 @@ class FloatingDuck(DuckArt, QWidget):
     def contextMenuEvent(self, event) -> None:
         self._last_touch = self.t
         menu = QMenu(self)
-        menu.addAction("Open Chat", self.open_chat)
+        menu.addAction("Talk to Danny", self.open_chat)
         menu.addSeparator()
         for text, on, slot in (
-            ("Playtime", self.playtime, self.set_playtime),
-            ("Watch for distractions (local only)", self.watching, self.set_watching),
+            ("Companion Mode", self.playtime, self.set_playtime),
+            ("Focus Assistance (local only)", self.watching, self.set_watching),
         ):
             action = menu.addAction(text)
             action.setCheckable(True)
             action.setChecked(on)
-            action.setEnabled(not (self.locked and text == "Playtime"))
+            action.setEnabled(not (self.locked and text == "Companion Mode"))
             action.toggled.connect(slot)
-        corners = menu.addMenu("Lock to corner")
+        corners = menu.addMenu("Pin Position")
         for name in CORNERS:
             corners.addAction(name, lambda checked=False, n=name: self.lock(n))
         if self.locked:
-            menu.addAction("Unlock", self.unlock)
+            menu.addAction("Unpin", self.unlock)
         menu.addSeparator()
         menu.addAction("Add to schedule", self.ask_for_event)
         remove = menu.addMenu("Remove from schedule")
@@ -329,5 +407,6 @@ class FloatingDuck(DuckArt, QWidget):
                 f"{clock} {title}", lambda checked=False, i=event_id: self.store.delete(i)
             )
         menu.addAction("Say sorry", lambda: self.set_state(State.HAPPY, 2))
-        menu.addAction("Quit", QApplication.quit)
+        menu.addAction("Exit Danny", QApplication.quit)
         menu.exec(event.globalPos())
+

@@ -29,7 +29,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = Field(default="Ducky", min_length=1, max_length=80)
+    app_name: str = Field(default="Danny", min_length=1, max_length=80)
     log_level: str = "INFO"
     data_dir: Path = Field(default_factory=lambda: project_root() / "data")
     database_path: Path | None = None

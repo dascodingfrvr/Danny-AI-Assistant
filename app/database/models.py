@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     MetaData,
     String,
@@ -126,3 +128,36 @@ class ChatMessage(Base):
     conversation: Mapped[ChatConversation] = relationship(
         back_populates="messages",
     )
+
+
+class AssistantMemory(Base):
+    """A persistent preference, fact, goal, correction, or learned experience."""
+
+    __tablename__ = "assistant_memories"
+    __table_args__ = (
+        CheckConstraint(
+            "category IN ('preference', 'fact', 'goal', 'correction', 'experience')",
+            name="valid_memory_category",
+        ),
+        CheckConstraint(
+            "source IN ('user_stated', 'user_corrected', 'observed_outcome', 'assistant_inferred')",
+            name="valid_memory_source",
+        ),
+        CheckConstraint(
+            "length(trim(content)) > 0",
+            name="memory_content_not_blank",
+        ),
+        CheckConstraint(
+            "confidence >= 0.0 AND confidence <= 1.0",
+            name="valid_memory_confidence",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    category: Mapped[str] = mapped_column(String(24), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(String(24), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)

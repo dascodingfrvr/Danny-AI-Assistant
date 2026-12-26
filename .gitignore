@@ -10,3 +10,8 @@ __pycache__/
 dist/
 build/
 models/
+
+# Local voice assets
+*.wav
+*.onnx
+*.onnx.json
