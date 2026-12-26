@@ -217,7 +217,9 @@ class FloatingDuck(DuckArt, QWidget):
 
     def _every_second(self) -> None:
         # Reminders come first, so nothing below can skip them
-        messages = self.store.due(datetime.now())
+        now = datetime.now()
+        messages = self.store.due(now)
+        messages.extend(self.store.dated_due(now))
         if messages:
             self._reminder = "\n".join(filter(None, [self._reminder, *messages]))
             self.set_state(State.WAVE, 8)
